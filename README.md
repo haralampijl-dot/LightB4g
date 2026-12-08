@@ -4,6 +4,7 @@ LightB4g is a lightweight real-time messenger built with vanilla JavaScript and 
 
 ## Features
 - Email/password registration and login
+- Optional email-free guest sign-in (requires Anonymous Sign-Ins enabled in Supabase; guest accounts are tied to the current browser and cannot be recovered after sign-out or browser-data loss)
 - User profiles and one-to-one messaging
 - Realtime message updates
 - Profile settings, email confirmation resend, password update
