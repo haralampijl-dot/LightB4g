@@ -2,7 +2,7 @@
   const $ = (s) => document.querySelector(s);
   const auth = firebase.auth();
   const db = firebase.firestore();
-  let mode = 'login', currentUser = null, currentProfile = null, selectedUser = null;
+  let mode = 'login', currentUser = null, currentProfile = null, selectedUser = null, activeUid = null, enteringUid = null, nextUsername = null;
   let profiles = [], usersUnsub = null, messagesUnsub = null;
   const esc = (s='') => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const say = (msg) => { $('#toast').textContent=msg; $('#toast').classList.add('show'); setTimeout(()=>$('#toast').classList.remove('show'),2800); };
@@ -64,6 +64,8 @@
     throw new Error('Не удалось подобрать свободное имя. Попробуй другое.');
   }
   async function enterApp(user, preferredName) {
+    if(activeUid===user.uid || enteringUid===user.uid) return;
+    enteringUid=user.uid;
     currentUser=user;
     currentProfile=await createProfile(user,preferredName);
     $('#auth-view').classList.add('hidden');
@@ -71,6 +73,7 @@
     $('#my-handle').textContent='@'+currentProfile.username;
     $('#admin-open').classList.add('hidden');
     await loadUsers();
+    activeUid=user.uid; enteringUid=null;
     if(usersUnsub) usersUnsub();
     usersUnsub=db.collection('profiles').onSnapshot(snap=>{
       profiles=snap.docs.map(d=>d.data()).filter(p=>p.uid!==currentUser.uid);
@@ -129,9 +132,9 @@
         const displayName=$('#auth-name').value.trim();
         const username=validUsername(displayName);
         const cred=await auth.createUserWithEmailAndPassword(email,password);
+        nextUsername=username;
         await createProfile(cred.user,username);
         await cred.user.sendEmailVerification();
-        await enterApp(cred.user,username);
         $('#auth-notice').textContent='Аккаунт создан. Письмо для подтверждения отправлено на почту.';
       } else {
         const cred=await auth.signInWithEmailAndPassword(email,password);
@@ -146,8 +149,8 @@
     catch(e){$('#auth-notice').textContent=e.message;return;}
     const btn=$('#guest-submit');btn.disabled=true;btn.textContent='Создаём аккаунт…';
     try {
-      const cred=await auth.signInAnonymously();
-      await enterApp(cred.user,username);
+      nextUsername=username;
+      await auth.signInAnonymously();
     } catch(err) { $('#auth-notice').textContent=errorText(err); }
     finally {btn.disabled=false;btn.textContent='Продолжить без email';}
   });
@@ -219,7 +222,7 @@
 
   auth.onAuthStateChanged(async user=>{
     if(!user)return;
-    try {await enterApp(user);}
-    catch(err){say(errorText(err));}
+    try {const preferred=nextUsername; nextUsername=null; await enterApp(user,preferred);}
+    catch(err){enteringUid=null; say(errorText(err));}
   });
 })();
