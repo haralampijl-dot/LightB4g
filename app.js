@@ -1,32 +1,225 @@
 (() => {
   const $ = (s) => document.querySelector(s);
-  const client = window.supabase?.createClient(window.LIGHTB4G_SUPABASE_URL, window.LIGHTB4G_SUPABASE_KEY);
-  if (!client) { document.body.innerHTML = '<p style="padding:30px;color:white">Не удалось загрузить Supabase. Обнови страницу.</p>'; return; }
-  let mode='login', currentUser=null, currentProfile=null, selectedUser=null, profiles=[], channel=null, searchTimer=null;
+  const auth = firebase.auth();
+  const db = firebase.firestore();
+  let mode = 'login', currentUser = null, currentProfile = null, selectedUser = null;
+  let profiles = [], usersUnsub = null, messagesUnsub = null;
   const esc = (s='') => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const say = (msg) => { $('#toast').textContent=msg; $('#toast').classList.add('show'); setTimeout(()=>$('#toast').classList.remove('show'),2800); };
-  const errorText = (e) => e?.message || 'Что-то пошло не так. Попробуй ещё раз.';
-  function setMode(next){mode=next;document.querySelectorAll('[data-auth-tab]').forEach(b=>b.classList.toggle('active',b.dataset.authTab===mode));$('#name-wrap').classList.toggle('hidden',mode!=='signup');$('#auth-submit').textContent=mode==='signup'?'Создать аккаунт':'Войти';$('#auth-password').autocomplete=mode==='signup'?'new-password':'current-password';$('#auth-notice').textContent='';}
+  const errorText = (e) => {
+    const code = e && e.code;
+    const known = {
+      'auth/email-already-in-use':'Этот email уже зарегистрирован.',
+      'auth/invalid-email':'Проверь email.',
+      'auth/weak-password':'Пароль должен содержать минимум 8 символов.',
+      'auth/user-not-found':'Аккаунт не найден.',
+      'auth/wrong-password':'Неверный пароль.',
+      'auth/invalid-credential':'Неверный email или пароль.',
+      'auth/too-many-requests':'Слишком много попыток. Попробуй позже.',
+      'auth/operation-not-allowed':'Этот способ входа ещё не включён в Firebase.',
+      'permission-denied':'Firebase отклонил действие. Проверь правила Firestore.',
+      'failed-precondition':'Для запроса может потребоваться индекс Firestore.'
+    };
+    return known[code] || (e && e.message) || 'Что-то пошло не так. Попробуй ещё раз.';
+  };
+  function setMode(next) {
+    mode=next;
+    document.querySelectorAll('[data-auth-tab]').forEach(b=>b.classList.toggle('active',b.dataset.authTab===mode));
+    $('#name-wrap').classList.toggle('hidden',mode!=='signup');
+    $('#auth-submit').textContent=mode==='signup'?'Создать аккаунт':'Войти';
+    $('#auth-password').autocomplete=mode==='signup'?'new-password':'current-password';
+    $('#auth-notice').textContent='';
+  }
   document.querySelectorAll('[data-auth-tab]').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.authTab)));
-  $('#auth-form').addEventListener('submit',async e=>{e.preventDefault();const email=$('#auth-email').value.trim(),password=$('#auth-password').value;const btn=$('#auth-submit');btn.disabled=true;try{if(mode==='signup'){const username=$('#auth-name').value.trim().toLowerCase().replace(/[^a-z0-9_]/g,'');if(username.length<3)throw new Error('Имя пользователя: минимум 3 символа (латиница, цифры, _).');const {data,error}=await client.auth.signUp({email,password,options:{data:{username,display_name:$('#auth-name').value.trim()}}});if(error)throw error;if(data.session){await enterApp(data.user);}else{$('#auth-notice').textContent='Аккаунт создан. Проверь почту и подтверди адрес, затем войди.';}}else{const {data,error}=await client.auth.signInWithPassword({email,password});if(error)throw error;await enterApp(data.user);}}catch(err){$('#auth-notice').textContent=errorText(err);}finally{btn.disabled=false;}});
-  $('#guest-submit').addEventListener('click',async()=>{const name=$('#guest-name').value.trim();if(!/^[A-Za-z0-9_]{3,24}$/.test(name)){$('#auth-notice').textContent='Имя: 3–24 символа, латинские буквы, цифры или _.';return;}const btn=$('#guest-submit');btn.disabled=true;btn.textContent='Создаём аккаунт…';try{const {data,error}=await client.auth.signInAnonymously({options:{data:{username:name,display_name:name}}});if(error)throw error;if(!data.user)throw new Error('Supabase не вернул гостевой аккаунт.');await enterApp(data.user);}catch(err){$('#auth-notice').textContent=errorText(err);if(/anonymous|disabled|not enabled/i.test(errorText(err)))$('#auth-notice').textContent='Гостевой вход выключен в Supabase. Включи Anonymous Sign-Ins в Authentication → Providers → Anonymous.';}finally{btn.disabled=false;btn.textContent='Продолжить без email';}});
-  async function enterApp(user){currentUser=user;const {data,error}=await client.from('profiles').select('id,username,display_name,created_at').eq('id',user.id).single();if(error)throw error;currentProfile=data;$('#auth-view').classList.add('hidden');$('#chat-view').classList.remove('hidden');$('#my-handle').textContent='@'+data.username;await loadUsers();checkAdmin();subscribeUsers();}
-  async function loadUsers(){const {data,error}=await client.from('profiles').select('id,username,display_name,created_at').neq('id',currentUser.id).order('username').limit(200);if(error)throw error;profiles=data||[];renderUsers();}
-  function renderUsers(){const q=$('#user-search').value.trim().toLowerCase();const found=profiles.filter(p=>(p.username+' '+(p.display_name||'')).toLowerCase().includes(q));$('#user-list').innerHTML=found.length?found.map(p=>'<button class="user-item '+(selectedUser?.id===p.id?'selected':'')+'" data-id="'+p.id+'"><span class="avatar">'+esc((p.display_name||p.username).slice(0,1).toUpperCase())+'</span><span class="user-meta"><b>'+esc(p.display_name||p.username)+'</b><small>@'+esc(p.username)+'</small></span></button>').join(''):'<p class="muted" style="padding:12px;font-size:12px">Пользователей пока нет</p>';document.querySelectorAll('.user-item').forEach(b=>b.addEventListener('click',()=>openChat(b.dataset.id)));}
+
+  function validUsername(value) {
+    const username=String(value||'').trim().toLowerCase().replace(/[^a-z0-9_]/g,'');
+    if(username.length<3 || username.length>24) throw new Error('Имя пользователя: 3–24 символа (латиница, цифры, _).');
+    return username;
+  }
+  async function createProfile(user, preferredName) {
+    const profileRef=db.collection('profiles').doc(user.uid);
+    const existing=await profileRef.get();
+    if(existing.exists) return existing.data();
+    let base=preferredName || (user.email ? user.email.split('@')[0] : 'guest');
+    base=String(base).toLowerCase().replace(/[^a-z0-9_]/g,'').slice(0,18) || 'guest';
+    let username=base;
+    for(let i=0;i<8;i++) {
+      const suffix=i===0?'':'_'+Math.random().toString(36).slice(2,6);
+      username=(base.slice(0,24-suffix.length)+suffix);
+      const usernameRef=db.collection('usernames').doc(username);
+      try {
+        await db.runTransaction(async tx=>{
+          const [profileSnap,nameSnap]=await Promise.all([tx.get(profileRef),tx.get(usernameRef)]);
+          if(profileSnap.exists) return;
+          if(nameSnap.exists) throw new Error('Имя уже занято');
+          const profile={uid:user.uid,username,displayName:preferredName||base,createdAt:firebase.firestore.FieldValue.serverTimestamp()};
+          tx.set(usernameRef,{uid:user.uid});
+          tx.set(profileRef,profile);
+        });
+        const saved=await profileRef.get();
+        return saved.data();
+      } catch(e) { if(e.message!=='Имя уже занято') throw e; }
+    }
+    throw new Error('Не удалось подобрать свободное имя. Попробуй другое.');
+  }
+  async function enterApp(user, preferredName) {
+    currentUser=user;
+    currentProfile=await createProfile(user,preferredName);
+    $('#auth-view').classList.add('hidden');
+    $('#chat-view').classList.remove('hidden');
+    $('#my-handle').textContent='@'+currentProfile.username;
+    $('#admin-open').classList.add('hidden');
+    await loadUsers();
+    if(usersUnsub) usersUnsub();
+    usersUnsub=db.collection('profiles').onSnapshot(snap=>{
+      profiles=snap.docs.map(d=>d.data()).filter(p=>p.uid!==currentUser.uid);
+      renderUsers();
+    },e=>say(errorText(e)));
+  }
+  async function loadUsers() {
+    const snap=await db.collection('profiles').get();
+    profiles=snap.docs.map(d=>d.data()).filter(p=>p.uid!==currentUser.uid);
+    renderUsers();
+  }
+  function renderUsers() {
+    const q=$('#user-search').value.trim().toLowerCase();
+    const found=profiles.filter(p=>(p.username+' '+(p.displayName||'')).toLowerCase().includes(q));
+    $('#user-list').innerHTML=found.length?found.map(p=>'<button class="user-item '+(selectedUser?.uid===p.uid?'selected':'')+'" data-id="'+esc(p.uid)+'"><span class="avatar">'+esc((p.displayName||p.username).slice(0,1).toUpperCase())+'</span><span class="user-meta"><b>'+esc(p.displayName||p.username)+'</b><small>@'+esc(p.username)+'</small></span></button>').join(''):'<p class="muted" style="padding:12px;font-size:12px">Пользователей пока нет</p>';
+    document.querySelectorAll('.user-item').forEach(b=>b.addEventListener('click',()=>openChat(b.dataset.id)));
+  }
   $('#user-search').addEventListener('input',renderUsers);
-  async function openChat(id){selectedUser=profiles.find(p=>p.id===id);if(!selectedUser)return;renderUsers();$('#empty-chat').classList.add('hidden');$('#active-chat').classList.remove('hidden');$('#chat-title').textContent=selectedUser.display_name||selectedUser.username;$('#chat-subtitle').textContent='@'+selectedUser.username;$('#chat-avatar').textContent=(selectedUser.display_name||selectedUser.username).slice(0,1).toUpperCase();await loadMessages();if(channel)await client.removeChannel(channel);channel=client.channel('chat-'+[currentUser.id,id].sort().join('-')).on('postgres_changes',{event:'INSERT',schema:'public',table:'messages',filter:'sender_id=eq.'+id},payload=>{if(payload.new.recipient_id===currentUser.id)appendMessage(payload.new);}).on('postgres_changes',{event:'INSERT',schema:'public',table:'messages',filter:'sender_id=eq.'+currentUser.id},payload=>{if(payload.new.recipient_id===id)appendMessage(payload.new);}).subscribe();}
-  async function loadMessages(){const {data,error}=await client.from('messages').select('id,sender_id,recipient_id,body,created_at').or('and(sender_id.eq.'+currentUser.id+',recipient_id.eq.'+selectedUser.id+'),and(sender_id.eq.'+selectedUser.id+',recipient_id.eq.'+currentUser.id+')').order('created_at',{ascending:true}).limit(300);if(error){say(errorText(error));return;}$('#messages').innerHTML='';(data||[]).forEach(appendMessage);scrollMessages();}
-  function appendMessage(m){if(!selectedUser||![currentUser.id,selectedUser.id].includes(m.sender_id)||![currentUser.id,selectedUser.id].includes(m.recipient_id))return;if($('#messages').querySelector('[data-message-id="'+m.id+'"]'))return;const el=document.createElement('div');el.className='bubble '+(m.sender_id===currentUser.id?'mine':'');el.dataset.messageId=m.id;const date=new Date(m.created_at);el.innerHTML=esc(m.body).replace(/\n/g,'<br>')+'<time>'+date.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+'</time>';$('#messages').append(el);scrollMessages();}
-  function scrollMessages(){$('#messages').scrollTop=$('#messages').scrollHeight;}
-  $('#message-form').addEventListener('submit',async e=>{e.preventDefault();if(!selectedUser)return;const input=$('#message-input'),body=input.value.trim();if(!body)return;input.disabled=true;const {data,error}=await client.from('messages').insert({sender_id:currentUser.id,recipient_id:selectedUser.id,body}).select('id,sender_id,recipient_id,body,created_at').single();input.disabled=false;if(error){say(errorText(error));return;}input.value='';appendMessage(data);input.focus();});
-  $('#settings-open').addEventListener('click',()=>{ $('#settings-display').value=currentProfile.display_name||'';$('#settings-username').value=currentProfile.username||'';$('#settings-notice').textContent='';$('#settings-dialog').showModal();});
-  $('#settings-form').addEventListener('submit',async e=>{e.preventDefault();const username=$('#settings-username').value.trim().toLowerCase().replace(/[^a-z0-9_]/g,'');if(username.length<3){$('#settings-notice').textContent='Имя пользователя должно быть не короче 3 символов.';return;}const {data,error}=await client.from('profiles').update({username,display_name:$('#settings-display').value.trim()}).eq('id',currentUser.id).select().single();if(error){$('#settings-notice').textContent=errorText(error);return;}currentProfile=data;$('#my-handle').textContent='@'+data.username;$('#settings-notice').textContent='Профиль сохранён.';});
-  $('#resend-confirm').addEventListener('click',async()=>{const {error}=await client.auth.resend({type:'signup',email:currentUser.email});$('#settings-notice').textContent=error?errorText(error):'Письмо отправлено, проверь почту.';});
-  $('#password-form').addEventListener('submit',async e=>{e.preventDefault();const {error}=await client.auth.updateUser({password:$('#new-password').value});$('#settings-notice').textContent=error?errorText(error):'Пароль обновлён.';if(!error)e.target.reset();});
-  $('#logout').addEventListener('click',async()=>{if(channel)await client.removeChannel(channel);await client.auth.signOut();location.reload();});
-  async function checkAdmin(){const {data,error}=await client.rpc('is_lightb4g_admin');if(!error&&data===true)$('#admin-open').classList.remove('hidden');}
-  $('#admin-open').addEventListener('click',async()=>{const {data:ok,error}=await client.rpc('is_lightb4g_admin');if(error||!ok){say('Доступ запрещён');return;}$('#admin-dialog').showModal();const [{count:users},{count:messages},{data:events}] = await Promise.all([client.from('profiles').select('*',{count:'exact',head:true}),client.from('messages').select('*',{count:'exact',head:true}),client.from('lightb4g_admin_events').select('event_type,attempted_email,created_at').order('created_at',{ascending:false}).limit(20)]);$('#admin-content').innerHTML='<div class="admin-stats"><div class="stat"><small>Пользователи</small><b>'+(users??'—')+'</b></div><div class="stat"><small>Сообщения</small><b>'+(messages??'—')+'</b></div></div><h3>Последние события безопасности</h3>'+(events?.length?'<table class="admin-table"><tr><th>Событие</th><th>Email</th><th>Дата</th></tr>'+events.map(x=>'<tr><td>'+esc(x.event_type)+'</td><td>'+esc(x.attempted_email||'—')+'</td><td>'+new Date(x.created_at).toLocaleString()+'</td></tr>').join('')+'</table>':'<p class="muted">Событий пока нет.</p>');});
-  function subscribeUsers(){client.channel('profiles-list').on('postgres_changes',{event:'INSERT',schema:'public',table:'profiles'},async()=>{try{await loadUsers();}catch(e){}}).subscribe();}
-  client.auth.getSession().then(({data})=>{if(data.session)enterApp(data.session.user).catch(e=>say(errorText(e)));});
-  client.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_OUT'){location.reload();}});
+
+  function conversationId(a,b) { return [a,b].sort().join('_'); }
+  async function openChat(uid) {
+    selectedUser=profiles.find(p=>p.uid===uid);
+    if(!selectedUser)return;
+    renderUsers();
+    $('#empty-chat').classList.add('hidden');
+    $('#active-chat').classList.remove('hidden');
+    $('#chat-title').textContent=selectedUser.displayName||selectedUser.username;
+    $('#chat-subtitle').textContent='@'+selectedUser.username;
+    $('#chat-avatar').textContent=(selectedUser.displayName||selectedUser.username).slice(0,1).toUpperCase();
+    if(messagesUnsub) messagesUnsub();
+    const cid=conversationId(currentUser.uid,uid);
+    const query=db.collection('messages').where('conversationId','==',cid).where('participants','array-contains',currentUser.uid).orderBy('createdAt','asc').limit(300);
+    messagesUnsub=query.onSnapshot(snap=>{
+      $('#messages').innerHTML='';
+      snap.docs.forEach(d=>appendMessage({id:d.id,...d.data()}));
+      scrollMessages();
+    },e=>say(errorText(e)));
+  }
+  function appendMessage(m) {
+    if(!selectedUser || m.conversationId!==conversationId(currentUser.uid,selectedUser.uid))return;
+    const el=document.createElement('div');
+    el.className='bubble '+(m.senderId===currentUser.uid?'mine':'');
+    el.dataset.messageId=m.id;
+    const date=m.createdAt&&m.createdAt.toDate?m.createdAt.toDate():new Date();
+    el.innerHTML=esc(m.body).replace(/\n/g,'<br>')+'<time>'+date.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+'</time>';
+    $('#messages').append(el);
+  }
+  function scrollMessages(){ $('#messages').scrollTop=$('#messages').scrollHeight; }
+
+  $('#auth-form').addEventListener('submit',async e=>{
+    e.preventDefault();
+    const email=$('#auth-email').value.trim(),password=$('#auth-password').value,btn=$('#auth-submit');
+    btn.disabled=true;
+    try {
+      if(mode==='signup') {
+        const displayName=$('#auth-name').value.trim();
+        const username=validUsername(displayName);
+        const cred=await auth.createUserWithEmailAndPassword(email,password);
+        await createProfile(cred.user,username);
+        await cred.user.sendEmailVerification();
+        await enterApp(cred.user,username);
+        $('#auth-notice').textContent='Аккаунт создан. Письмо для подтверждения отправлено на почту.';
+      } else {
+        const cred=await auth.signInWithEmailAndPassword(email,password);
+        await enterApp(cred.user);
+      }
+    } catch(err) { $('#auth-notice').textContent=errorText(err); }
+    finally { btn.disabled=false; }
+  });
+  $('#guest-submit').addEventListener('click',async()=>{
+    let username;
+    try { username=validUsername($('#guest-name').value); }
+    catch(e){$('#auth-notice').textContent=e.message;return;}
+    const btn=$('#guest-submit');btn.disabled=true;btn.textContent='Создаём аккаунт…';
+    try {
+      const cred=await auth.signInAnonymously();
+      await enterApp(cred.user,username);
+    } catch(err) { $('#auth-notice').textContent=errorText(err); }
+    finally {btn.disabled=false;btn.textContent='Продолжить без email';}
+  });
+
+  $('#message-form').addEventListener('submit',async e=>{
+    e.preventDefault();
+    if(!selectedUser)return;
+    const input=$('#message-input'),body=input.value.trim();
+    if(!body)return;
+    input.disabled=true;
+    try {
+      await db.collection('messages').add({
+        conversationId:conversationId(currentUser.uid,selectedUser.uid),
+        participants:[currentUser.uid,selectedUser.uid],
+        senderId:currentUser.uid,recipientId:selectedUser.uid,body,
+        createdAt:firebase.firestore.FieldValue.serverTimestamp()
+      });
+      input.value='';input.focus();
+    } catch(err) {say(errorText(err));}
+    finally {input.disabled=false;}
+  });
+
+  $('#settings-open').addEventListener('click',()=>{
+    $('#settings-display').value=currentProfile.displayName||'';
+    $('#settings-username').value=currentProfile.username||'';
+    $('#settings-notice').textContent='';
+    $('#settings-dialog').showModal();
+  });
+  $('#settings-form').addEventListener('submit',async e=>{
+    e.preventDefault();
+    const displayName=$('#settings-display').value.trim();
+    let username;
+    try {username=validUsername($('#settings-username').value);}
+    catch(err){$('#settings-notice').textContent=err.message;return;}
+    const profileRef=db.collection('profiles').doc(currentUser.uid);
+    const oldName=currentProfile.username;
+    try {
+      await db.runTransaction(async tx=>{
+        const newRef=db.collection('usernames').doc(username);
+        const newSnap=await tx.get(newRef);
+        if(username!==oldName && newSnap.exists) throw new Error('Это имя пользователя уже занято.');
+        if(username!==oldName) {
+          tx.set(newRef,{uid:currentUser.uid});
+          tx.delete(db.collection('usernames').doc(oldName));
+        }
+        tx.update(profileRef,{username,displayName,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
+      });
+      const snap=await profileRef.get();currentProfile=snap.data();
+      $('#my-handle').textContent='@'+currentProfile.username;
+      $('#settings-notice').textContent='Профиль сохранён.';
+      await loadUsers();
+    } catch(err){$('#settings-notice').textContent=errorText(err);}
+  });
+  $('#resend-confirm').addEventListener('click',async()=>{
+    if(!currentUser.email){$('#settings-notice').textContent='У гостевого аккаунта нет email.';return;}
+    try {await currentUser.sendEmailVerification();$('#settings-notice').textContent='Письмо отправлено, проверь почту.';}
+    catch(err){$('#settings-notice').textContent=errorText(err);}
+  });
+  $('#password-form').addEventListener('submit',async e=>{
+    e.preventDefault();
+    try {await currentUser.updatePassword($('#new-password').value);$('#settings-notice').textContent='Пароль обновлён.';e.target.reset();}
+    catch(err){$('#settings-notice').textContent=errorText(err);}
+  });
+  $('#logout').addEventListener('click',async()=>{
+    if(usersUnsub)usersUnsub();if(messagesUnsub)messagesUnsub();
+    await auth.signOut();location.reload();
+  });
+  $('#admin-open').addEventListener('click',()=>say('Админ-панель будет включена после настройки защищённых прав администратора Firebase.'));
+
+  auth.onAuthStateChanged(async user=>{
+    if(!user)return;
+    try {await enterApp(user);}
+    catch(err){say(errorText(err));}
+  });
 })();
