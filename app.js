@@ -1,5 +1,6 @@
 (() => {
   const $ = (s) => document.querySelector(s);
+  if (!firebase.apps.length) firebase.initializeApp(window.LIGHTB4G_FIREBASE_CONFIG);
   const auth = firebase.auth();
   const db = firebase.firestore();
   let mode = 'login', currentUser = null, currentProfile = null, selectedUser = null, activeUid = null, enteringUid = null, nextUsername = null;
@@ -131,8 +132,8 @@
       if(mode==='signup') {
         const displayName=$('#auth-name').value.trim();
         const username=validUsername(displayName);
-        const cred=await auth.createUserWithEmailAndPassword(email,password);
         nextUsername=username;
+        const cred=await auth.createUserWithEmailAndPassword(email,password);
         await createProfile(cred.user,username);
         await cred.user.sendEmailVerification();
         $('#auth-notice').textContent='Аккаунт создан. Письмо для подтверждения отправлено на почту.';
