@@ -106,7 +106,7 @@
     $('#chat-avatar').textContent=(selectedUser.displayName||selectedUser.username).slice(0,1).toUpperCase();
     if(messagesUnsub) messagesUnsub();
     const cid=conversationId(currentUser.uid,uid);
-    const query=db.collection('messages').where('conversationId','==',cid).where('participants','array-contains',currentUser.uid).orderBy('createdAt','asc').limit(300);
+    const query=db.collection('messages').where('participants','array-contains',currentUser.uid).limit(500);
     messagesUnsub=query.onSnapshot(snap=>{
       $('#messages').innerHTML='';
       snap.docs.forEach(d=>appendMessage({id:d.id,...d.data()}));
