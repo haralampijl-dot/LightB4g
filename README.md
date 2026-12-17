@@ -11,7 +11,7 @@ LightB4g is a lightweight real-time messenger built with vanilla JavaScript, Fir
 - Responsive dark interface
 
 ## Deploy
-Publish the repository root on Netlify. Build command: none. Publish directory: `.`.
+Netlify builds the static site into `dist/` and deploys server functions from `netlify/functions/`. The build command is configured in `netlify.toml`.
 
 ## Firebase setup
 1. In Firebase Console, enable Authentication providers: Email/Password and Anonymous.
