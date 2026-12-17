@@ -1,5 +1,9 @@
 [build]
-  publish = "."
+  command = "mkdir -p dist && cp index.html styles.css app.js firebase-config.js dist/"
+  publish = "dist"
+
+[functions]
+  directory = "netlify/functions"
 
 [[headers]]
   for = "/*"

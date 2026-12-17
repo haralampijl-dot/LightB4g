@@ -72,7 +72,9 @@
     $('#auth-view').classList.add('hidden');
     $('#chat-view').classList.remove('hidden');
     $('#my-handle').textContent='@'+currentProfile.username;
-    $('#admin-open').classList.add('hidden');
+    const tokenInfo=await user.getIdTokenResult();
+    const isAdminCandidate=(user.email||'').toLowerCase()==='ebalainovichebalai@gmail.com';
+    $('#admin-open').classList.toggle('hidden', !(isAdminCandidate || tokenInfo.claims.admin===true));
     await loadUsers();
     activeUid=user.uid; enteringUid=null;
     if(usersUnsub) usersUnsub();
@@ -219,7 +221,62 @@
     if(usersUnsub)usersUnsub();if(messagesUnsub)messagesUnsub();
     await auth.signOut();location.reload();
   });
-  $('#admin-open').addEventListener('click',()=>say('Админ-панель будет включена после настройки защищённых прав администратора Firebase.'));
+  async function adminRequest(action, extra={}) {
+    const token=await currentUser.getIdToken();
+    const response=await fetch('/.netlify/functions/admin',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},
+      body:JSON.stringify({action,...extra})
+    });
+    const data=await response.json().catch(()=>({error:'Сервер вернул некорректный ответ.'}));
+    if(!response.ok) throw new Error(data.error||'Ошибка администратора.');
+    return data;
+  }
+  async function renderAdmin() {
+    const root=$('#admin-content');
+    root.innerHTML='<p class="muted">Проверяем права администратора…</p>';
+    try {
+      const tokenInfo=await currentUser.getIdTokenResult(true);
+      if(tokenInfo.claims.admin!==true) {
+        if((currentUser.email||'').toLowerCase()!=='ebalainovichebalai@gmail.com') {
+          root.innerHTML='<p class="notice">У этого аккаунта нет прав администратора.</p>';return;
+        }
+        root.innerHTML='<div class="admin-lock"><h3>Активация администратора</h3><p class="muted">Подтверди права одноразовым секретом, который будет храниться только в настройках Netlify.</p><form id="admin-bootstrap-form"><label>Секрет активации<input id="admin-setup-secret" type="password" minlength="24" autocomplete="off" required placeholder="Секрет из Netlify"></label><button class="primary wide" type="submit">Активировать админ-доступ</button></form><p id="admin-message" class="notice"></p></div>';
+        $('#admin-bootstrap-form').addEventListener('submit',async e=>{
+          e.preventDefault();
+          const button=e.submitter;button.disabled=true;
+          try {
+            await adminRequest('bootstrap',{setupSecret:$('#admin-setup-secret').value});
+            await currentUser.getIdToken(true);
+            say('Админ-доступ активирован.');
+            await renderAdmin();
+          } catch(err) {$('#admin-message').textContent=err.message;}
+          finally {button.disabled=false;}
+        });
+        return;
+      }
+      const data=await adminRequest('overview');
+      const options=data.users.map(u=>'<option value="'+esc(u.uid)+'">'+esc(u.displayName)+' (@'+esc(u.username)+')</option>').join('');
+      root.innerHTML=
+        '<div class="admin-stats"><div class="stat"><span class="muted">Пользователей</span><b>'+data.totalUsers+'</b></div><div class="stat"><span class="muted">Подарков в списке</span><b>'+data.gifts.length+'</b></div></div>'+
+        '<section class="admin-section"><h3>Управление Stars</h3><form id="admin-stars-form"><label>Пользователь<select id="admin-stars-user" required>'+options+'</select></label><label>Изменение Stars<input id="admin-stars-delta" type="number" min="-100000" max="100000" step="1" required placeholder="Например, 100"></label><button class="primary wide" type="submit">Изменить баланс</button></form></section>'+
+        '<section class="admin-section"><h3>Выдать коллекционный NFT-подарок</h3><p class="muted small-note">Подарок будет записан внутри LightB4g; это внутриигровой предмет, не выпуск в блокчейне.</p><form id="admin-gift-form"><label>Получатель<select id="admin-gift-user" required>'+options+'</select></label><label>Название<input id="admin-gift-title" maxlength="60" required placeholder="Название подарка"></label><label>Описание<input id="admin-gift-description" maxlength="300" placeholder="Описание (необязательно)"></label><button class="primary wide" type="submit">Выдать подарок</button></form></section>'+
+        '<section class="admin-section"><h3>Пользователи</h3><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Имя</th><th>Stars</th></tr></thead><tbody>'+data.users.map(u=>'<tr><td>'+esc(u.displayName)+'<br><span class="muted">@'+esc(u.username)+'</span></td><td>'+u.stars+'</td></tr>').join('')+'</tbody></table></div></section>'+
+        '<p id="admin-message" class="notice" role="status"></p><button id="admin-refresh" class="secondary wide" type="button">Обновить данные</button>';
+      $('#admin-stars-form').addEventListener('submit',async e=>{
+        e.preventDefault();const button=e.submitter;button.disabled=true;
+        try {const result=await adminRequest('setStars',{uid:$('#admin-stars-user').value,delta:Number($('#admin-stars-delta').value)});$('#admin-message').textContent='Баланс обновлён: '+result.balance+' Stars.';await renderAdmin();}
+        catch(err){$('#admin-message').textContent=err.message;button.disabled=false;}
+      });
+      $('#admin-gift-form').addEventListener('submit',async e=>{
+        e.preventDefault();const button=e.submitter;button.disabled=true;
+        try {await adminRequest('issueGift',{recipientUid:$('#admin-gift-user').value,title:$('#admin-gift-title').value,description:$('#admin-gift-description').value});$('#admin-message').textContent='Подарок выдан.';await renderAdmin();}
+        catch(err){$('#admin-message').textContent=err.message;button.disabled=false;}
+      });
+      $('#admin-refresh').addEventListener('click',renderAdmin);
+    } catch(err) {root.innerHTML='<p class="notice">'+esc(err.message)+'</p><button id="admin-retry" class="secondary wide" type="button">Повторить</button>';$('#admin-retry').addEventListener('click',renderAdmin);}
+  }
+  $('#admin-open').addEventListener('click',()=>{ $('#admin-dialog').showModal(); renderAdmin(); });
 
   auth.onAuthStateChanged(async user=>{
     if(!user)return;

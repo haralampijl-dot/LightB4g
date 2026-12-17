@@ -21,3 +21,17 @@ Publish the repository root on Netlify. Build command: none. Publish directory: 
 5. Email verification is sent by Firebase Authentication.
 
 The admin panel is intentionally disabled until secure server-side administrator claims are configured. Never grant admin rights from a browser-editable profile field.
+
+## Admin panel setup (not enabled until secrets are configured)
+
+The admin panel uses a Netlify Function and Firebase Admin SDK. It is intentionally unavailable until the following **server-side** environment variables are added to the Netlify site with the **Functions** scope:
+
+- `FIREBASE_PROJECT_ID`
+- `FIREBASE_CLIENT_EMAIL`
+- `FIREBASE_PRIVATE_KEY` (the service-account private key; preserve newlines or use escaped `\\n`)
+- `ADMIN_EMAIL` (the verified Firebase account allowed to bootstrap admin access)
+- `ADMIN_SETUP_SECRET` (a separate random secret of at least 24 characters)
+
+Never commit a service-account key or share it in chat. After configuring the variables, redeploy the branch. Sign in to LightB4g with the verified administrator email, open the admin panel, and enter the setup secret once to grant the Firebase custom claim. The secret is checked only by the server.
+
+The server enforces a five-failure lockout for 15 minutes. Stars are stored in `wallets/{uid}`; collectible gifts are stored in `gifts`. These gifts are in-app collectibles, not blockchain-minted NFTs.
