@@ -32,7 +32,7 @@ function sameSecret(a, b) {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-async function checkLock(db, uid, ip, failed = false) {
+async function checkLock(db, uid, ip, failed = false, reset = false) {
   const key = createHash("sha256").update(uid).digest("hex");
   const ref = db.collection("adminSecurity").doc(key);
   const now = Date.now();
@@ -50,7 +50,9 @@ async function checkLock(db, uid, ip, failed = false) {
       tx.set(ref, { attempts, lockUntil: 0, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
       return { blocked: false, attemptsLeft: 5 - attempts };
     }
-    tx.set(ref, { attempts: 0, lockUntil: 0, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    if (reset) {
+      tx.set(ref, { attempts: 0, lockUntil: 0, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    }
     return { blocked: false };
   });
 }
@@ -70,7 +72,7 @@ export default async (request, context) => {
     const { auth, db } = services();
     const decoded = await auth.verifyIdToken(token, true);
     const action = String(body.action || "");
-    const lock = await checkLock(db, decoded.uid, context.ip);
+    const lock = await checkLock(db, decoded.uid, context.ip, false, true);
     if (lock.blocked) return json({ error: "Admin access is temporarily locked. Try again in 15 minutes.", retryAfter: lock.retryAfter }, 429);
 
     if (action === "bootstrap") {
@@ -125,6 +127,8 @@ export default async (request, context) => {
       if (!uid || !Number.isSafeInteger(delta) || delta === 0 || Math.abs(delta) > 100000) {
         return json({ error: "Укажи пользователя и целое изменение Stars от 1 до 100000." }, 400);
       }
+      const profileSnap = await db.collection("profiles").doc(uid).get();
+      if (!profileSnap.exists) return json({ error: "Пользователь не найден." }, 404);
       const walletRef = db.collection("wallets").doc(uid);
       const balance = await db.runTransaction(async tx => {
         const snap = await tx.get(walletRef);
@@ -141,6 +145,8 @@ export default async (request, context) => {
       const title = String(body.title || "").trim().slice(0, 60);
       const description = String(body.description || "").trim().slice(0, 300);
       if (!recipientUid || title.length < 2) return json({ error: "Выбери получателя и укажи название подарка." }, 400);
+      const recipient = await db.collection("profiles").doc(recipientUid).get();
+      if (!recipient.exists) return json({ error: "Получатель не найден." }, 404);
       const gift = await db.collection("gifts").add({
         recipientUid,
         title,
