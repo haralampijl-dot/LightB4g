@@ -33,7 +33,7 @@ function sameSecret(a, b) {
 }
 
 async function checkLock(db, uid, ip, failed = false) {
-  const key = createHash("sha256").update(uid + ":" + (ip || "unknown")).digest("hex");
+  const key = createHash("sha256").update(uid).digest("hex");
   const ref = db.collection("adminSecurity").doc(key);
   const now = Date.now();
   return db.runTransaction(async tx => {
